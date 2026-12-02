@@ -303,6 +303,8 @@
                 <div class="grid grid-cols-2 gap-3">
                     <button id="undo-btn" class="action-button border border-slate-600 bg-slate-800/80 hover:bg-slate-700 text-slate-200 font-semibold py-3 px-4 rounded-xl" disabled>Undo</button>
                     <button id="reset-btn" class="action-button border border-slate-600 bg-slate-800/80 hover:bg-slate-700 text-slate-200 font-semibold py-3 px-4 rounded-xl">Reset</button>
+                    <button id="save-craft-btn" class="action-button border border-cyan-500/40 bg-cyan-950/60 hover:bg-cyan-900/70 text-cyan-100 font-semibold py-3 px-4 rounded-xl">Save craft</button>
+                    <button id="load-craft-btn" class="action-button border border-slate-600 bg-slate-800/80 hover:bg-slate-700 text-slate-200 font-semibold py-3 px-4 rounded-xl">Load craft</button>
                 </div>
                 <button id="launch-btn" class="action-button w-full bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold py-3 px-4 rounded-xl shadow-lg shadow-cyan-500/20">
                     Launch vehicle
@@ -338,6 +340,8 @@
         const launchBtn = document.getElementById('launch-btn');
         const resetBtn = document.getElementById('reset-btn');
         const undoBtn = document.getElementById('undo-btn');
+        const saveCraftBtn = document.getElementById('save-craft-btn');
+        const loadCraftBtn = document.getElementById('load-craft-btn');
         const stageBtn = document.getElementById('stage-btn');
         const buildStatus = document.getElementById('build-status');
         const partCount = document.getElementById('part-count');
@@ -1554,6 +1558,8 @@
         const BRAKE_DRAG = 0.95;
         const WORLD_WIDTH = 18000;
         const WORLD_HEIGHT = 12000;
+        const CELESTIAL_WORLD_SCALE = 0.08;
+        const LANDING_SPEED_LIMIT = 1.6;
         let lastFlightTime = 0;
         let universeTime = 0;
         const UNIVERSE_SIZE = 60000;
@@ -1586,12 +1592,12 @@
         const celestialBodies = [
             {
                 name: 'Cobalt',
-                x: 900, y: -500, radius: 44, color: '#2563eb', highlight: '#93c5fd',
+                x: 4000, y: 3000, radius: 44, color: '#2563eb', highlight: '#93c5fd',
                 moons: [{ radius: 74, size: 8, color: '#94a3b8', speed: 0.45, phase: 0.5 }]
             },
             {
                 name: 'Ember',
-                x: -1500, y: 980, radius: 30, color: '#b45309', highlight: '#fbbf24',
+                x: 14000, y: 3000, radius: 30, color: '#b45309', highlight: '#fbbf24',
                 rings: true,
                 moons: [
                     { radius: 58, size: 5, color: '#cbd5e1', speed: -0.7, phase: 1.2 },
@@ -1600,22 +1606,29 @@
             },
             {
                 name: 'Verdant',
-                x: 2600, y: 1700, radius: 64, color: '#166534', highlight: '#86efac',
+                x: 14000, y: 9000, radius: 64, color: '#166534', highlight: '#86efac',
                 moons: [{ radius: 102, size: 10, color: '#d6d3d1', speed: 0.2, phase: 2.1 }]
             },
             {
                 name: 'Orchid',
-                x: -3600, y: -2200, radius: 22, color: '#9333ea', highlight: '#e9d5ff',
+                x: 4000, y: 9000, radius: 22, color: '#9333ea', highlight: '#e9d5ff',
                 moons: []
             }
         ];
         let selectedCelestialBody = null;
 
+        function takeOffFromPlanet() {
+            if (gameState !== 'landed') return;
+            gameState = 'flying';
+            lastFlightTime = 0;
+            buildStatus.textContent = `Taking off from ${selectedCelestialBody?.name || 'the planet'}.`;
+            requestAnimationFrame(updateFlight);
+        }
+
         function getCelestialBodyScreenPosition(body, cameraX, cameraY) {
-            const worldScale = 0.08;
             return {
-                x: canvasWidth * 0.5 + (body.x - cameraX) * worldScale,
-                y: canvasHeight * 0.5 + (body.y - cameraY) * worldScale
+                x: canvasWidth * 0.5 + (body.x - cameraX) * CELESTIAL_WORLD_SCALE,
+                y: canvasHeight * 0.5 + (body.y - cameraY) * CELESTIAL_WORLD_SCALE
             };
         }
 
@@ -1639,6 +1652,40 @@
             return true;
         }
 
+        function resolveCelestialLanding() {
+            for (const body of celestialBodies) {
+                const deltaX = rocket.position.x - body.x;
+                const deltaY = rocket.position.y - body.y;
+                const distance = Math.hypot(deltaX, deltaY);
+                const surfaceDistance = (body.radius + 12) / CELESTIAL_WORLD_SCALE;
+                if (distance > surfaceDistance) continue;
+
+                const normalX = distance ? deltaX / distance : 0;
+                const normalY = distance ? deltaY / distance : -1;
+                const speed = Math.hypot(rocket.velocity.x, rocket.velocity.y);
+                rocket.position.x = body.x + normalX * surfaceDistance;
+                rocket.position.y = body.y + normalY * surfaceDistance;
+
+                if (speed <= LANDING_SPEED_LIMIT) {
+                    rocket.velocity = { x: 0, y: 0 };
+                    rocket.angularVelocity = 0;
+                    rocket.hasMoved = false;
+                    gameState = 'landed';
+                    selectedCelestialBody = body;
+                    planetTarget.textContent = `LANDED: ${body.name} | Radius: ${body.radius} | Moons: ${body.moons.length}`;
+                    buildStatus.textContent = `Landed on ${body.name}. Press W or Up to take off.`;
+                    return;
+                }
+
+                const radialSpeed = rocket.velocity.x * normalX + rocket.velocity.y * normalY;
+                if (radialSpeed < 0) {
+                    rocket.velocity.x -= 1.3 * radialSpeed * normalX;
+                    rocket.velocity.y -= 1.3 * radialSpeed * normalY;
+                }
+                buildStatus.textContent = `Approach ${body.name} below ${LANDING_SPEED_LIMIT * 100} m/s to land.`;
+            }
+        }
+
         function drawCelestialBodies(cameraX, cameraY) {
             celestialBodies.forEach(body => {
                 const { x: bodyX, y: bodyY } = getCelestialBodyScreenPosition(body, cameraX, cameraY);
@@ -1646,12 +1693,12 @@
 
                 body.moons.forEach(moon => {
                     const angle = universeTime * moon.speed + moon.phase;
-                    const moonX = bodyX + Math.cos(angle) * moon.radius * worldScale;
-                    const moonY = bodyY + Math.sin(angle) * moon.radius * worldScale;
+                    const moonX = bodyX + Math.cos(angle) * moon.radius * CELESTIAL_WORLD_SCALE;
+                    const moonY = bodyY + Math.sin(angle) * moon.radius * CELESTIAL_WORLD_SCALE;
                     ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
                     ctx.lineWidth = 1;
                     ctx.beginPath();
-                    ctx.arc(bodyX, bodyY, moon.radius * worldScale, 0, Math.PI * 2);
+                    ctx.arc(bodyX, bodyY, moon.radius * CELESTIAL_WORLD_SCALE, 0, Math.PI * 2);
                     ctx.stroke();
                     ctx.fillStyle = moon.color;
                     ctx.beginPath();
@@ -1756,6 +1803,7 @@
         window.addEventListener('keydown', event => {
             keys[event.code] = true;
             if (Object.values(controlKeys).some(control => control.includes(event.code))) event.preventDefault();
+            if (gameState === 'landed' && controlKeys.thrust.includes(event.code)) takeOffFromPlanet();
             if (event.code === 'Space') {
                 event.preventDefault();
                 if (!event.repeat) advanceStage();
@@ -1776,6 +1824,7 @@
                 control.classList.toggle('ring-2', active);
                 control.classList.toggle('ring-cyan-300', active);
                 controlKeys[action].forEach(key => keys[key] = active);
+                if (active && action === 'thrust') takeOffFromPlanet();
             };
             control.addEventListener('pointerdown', event => {
                 control.setPointerCapture(event.pointerId);
@@ -1950,6 +1999,8 @@
                 launchBtn.disabled = true;
                 undoBtn.disabled = true;
                 resetBtn.disabled = true;
+                saveCraftBtn.disabled = true;
+                loadCraftBtn.disabled = true;
                 stageBtn.disabled = rocket.stageCount < 2;
                 modeLabel.textContent = 'FLIGHT MODE';
                 buildStatus.textContent = 'Flight active. Use W/S to thrust and reverse, A/D to rotate.';
@@ -2152,6 +2203,8 @@
                 if (rocket.velocity.y > 0) rocket.velocity.y = 0;
             }
 
+            resolveCelestialLanding();
+
             updateDebris();
 
             rocket.spaceOffset.x -= rocket.velocity.x * 2.4;
@@ -2208,6 +2261,51 @@
             buildStatus.textContent = rocket.parts.length ? 'Last part removed.' : 'Select a part, then click the build area.';
         });
 
+        saveCraftBtn.addEventListener('click', () => {
+            if (gameState !== 'building') return;
+            try {
+                localStorage.setItem('mini-orbiter-craft', JSON.stringify({
+                    version: 1,
+                    stageCount: rocket.stageCount,
+                    parts: rocket.parts.map(({ type, x, y, stage }) => ({ type, x, y, stage }))
+                }));
+                buildStatus.textContent = `Craft saved locally (${rocket.parts.length} parts).`;
+            } catch {
+                buildStatus.textContent = 'Could not save craft in this browser.';
+            }
+        });
+
+        loadCraftBtn.addEventListener('click', () => {
+            if (gameState !== 'building') return;
+            try {
+                const savedCraft = localStorage.getItem('mini-orbiter-craft');
+                if (!savedCraft) {
+                    buildStatus.textContent = 'No saved craft found in this browser.';
+                    return;
+                }
+
+                const design = JSON.parse(savedCraft);
+                if (design.version !== 1 || !Array.isArray(design.parts) ||
+                    !Number.isInteger(design.stageCount) || design.stageCount < 1 || design.parts.some(part =>
+                        !part || !Object.prototype.hasOwnProperty.call(PARTS, part.type) ||
+                        !Number.isFinite(part.x) || !Number.isFinite(part.y) || !Number.isInteger(part.stage) || part.stage < 1
+                    )) {
+                    buildStatus.textContent = 'Saved craft data is invalid.';
+                    return;
+                }
+
+                rocket.parts = design.parts.map(({ type, x, y, stage }) => ({ type, x, y, stage }));
+                rocket.stageCount = Math.max(1, Number.isInteger(design.stageCount) ? design.stageCount : 1,
+                    ...rocket.parts.map(part => part.stage));
+                rocket.activeStage = 1;
+                updateRocketStats();
+                drawBuildMode();
+                buildStatus.textContent = `Craft loaded (${rocket.parts.length} parts).`;
+            } catch {
+                buildStatus.textContent = 'Could not load craft from this browser.';
+            }
+        });
+
         resetBtn.addEventListener('click', () => {
             rocket.parts = [];
             rocket.position = { x: 0, y: 0 };
@@ -2236,6 +2334,8 @@
             launchBtn.disabled = false;
             undoBtn.disabled = true;
             resetBtn.disabled = false;
+            saveCraftBtn.disabled = false;
+            loadCraftBtn.disabled = false;
             stageBtn.disabled = true;
             modeLabel.textContent = 'BUILD MODE';
             buildStatus.textContent = 'Select a part, then click the build area.';
