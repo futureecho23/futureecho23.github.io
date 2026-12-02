@@ -1980,17 +1980,22 @@
 
         // Launch button
         launchBtn.addEventListener('click', () => {
-            if (rocket.thrust <= 0) {
-                buildStatus.textContent = 'Add an engine before launching.';
-                return;
-            }
-            const hasConventionalEngine = rocket.parts.some(part =>
+            const connectedIndices = findConnectedParts();
+            const connectedParts = rocket.parts.filter((_, index) => connectedIndices.has(index));
+            const connectedBalance = computeMassBalance(connectedParts);
+            const hasConventionalEngine = connectedParts.some(part =>
                 part.stage === rocket.activeStage && (PARTS[part.type]?.thrust || 0) > 0 && part.type !== 'pulseDrive'
             );
-            const hasPulseDrive = rocket.parts.some(part =>
+            const hasPulseDrive = connectedParts.some(part =>
                 part.stage === rocket.activeStage && part.type === 'pulseDrive'
             );
-            if ((hasConventionalEngine && rocket.fuel <= 0) || (hasPulseDrive && rocket.pulseFuel <= 0)) {
+
+            if (!hasConventionalEngine && !hasPulseDrive) {
+                buildStatus.textContent = 'Attach an engine to the connected spacecraft before launching.';
+                return;
+            }
+
+            if ((hasConventionalEngine && connectedBalance.fuel <= 0) || (hasPulseDrive && connectedBalance.pulseFuel <= 0)) {
                 buildStatus.textContent = hasPulseDrive ? 'Add Nuclear Pellets for the pulse drive.' : 'Add a fuel tank before launching.';
                 return;
             }
