@@ -393,10 +393,8 @@
             stageCount: 1,
             cog: { x: 0, y: 0 },
             thrustCenter: { x: 0, y: 0 },
-            universe: { x: 0, y: 0 },
             flightParts: [],
             debris: [],
-            spaceOffset: { x: 0, y: 0 },
             hasMoved: false
         };
 
@@ -1282,14 +1280,13 @@
 
         function switchToDebrisVessel(event) {
             const { x, y } = getCanvasPosition(event);
-            const camera = getCameraPosition();
-            const worldX = x + camera.x;
-            const worldY = y + camera.y;
+            const worldPosition = screenToWorld(x, y);
+            const map = getMapTransform();
             const target = rocket.debris.find(debris => {
                 if (!debris.separationId) return false;
                 const partDef = PARTS[debris.type] || {};
-                const hitRadius = Math.max(18, Math.max(partDef.width || 18, partDef.height || 18) / 2 + 8);
-                return Math.hypot(debris.position.x - worldX, debris.position.y - worldY) <= hitRadius;
+                const hitRadius = Math.max(18, Math.max(partDef.width || 18, partDef.height || 18) / 2 + 8) / map.scale;
+                return Math.hypot(debris.position.x - worldPosition.x, debris.position.y - worldPosition.y) <= hitRadius;
             });
             if (!target || !target.separationId) return false;
 
@@ -1559,27 +1556,42 @@
         const WORLD_WIDTH = 18000;
         const WORLD_HEIGHT = 12000;
         const CELESTIAL_WORLD_SCALE = 0.08;
+        const PLANET_SIZE_SCALE = 1.8;
         const LANDING_SPEED_LIMIT = 1.6;
         let lastFlightTime = 0;
         let universeTime = 0;
-        const UNIVERSE_SIZE = 60000;
 
-        function getCameraPosition() {
-            const cameraX = Math.max(0, Math.min(rocket.position.x - canvasWidth * 0.5, WORLD_WIDTH - canvasWidth));
-            const cameraY = Math.max(0, Math.min(rocket.position.y - canvasHeight * 0.5, WORLD_HEIGHT - canvasHeight));
-            return { x: cameraX, y: cameraY };
+        function getMapTransform() {
+            const scale = Math.min(canvasWidth / WORLD_WIDTH, canvasHeight / WORLD_HEIGHT);
+            return {
+                scale,
+                offsetX: (canvasWidth - WORLD_WIDTH * scale) * 0.5,
+                offsetY: (canvasHeight - WORLD_HEIGHT * scale) * 0.5
+            };
         }
 
         function worldToScreen(x, y) {
-            const camera = getCameraPosition();
-            return { x: x - camera.x, y: y - camera.y };
+            const map = getMapTransform();
+            return {
+                x: map.offsetX + x * map.scale,
+                y: map.offsetY + y * map.scale
+            };
         }
+
+        function screenToWorld(x, y) {
+            const map = getMapTransform();
+            return {
+                x: (x - map.offsetX) / map.scale,
+                y: (y - map.offsetY) / map.scale
+            };
+        }
+
         const spaceStars = Array.from({ length: 420 }, (_, index) => {
             const seed = (index * 9301 + 49297) % 233280;
             const secondSeed = (seed * 9301 + 49297) % 233280;
             return {
-                x: (seed / 233280) * UNIVERSE_SIZE,
-                y: (secondSeed / 233280) * UNIVERSE_SIZE,
+                x: seed / 233280,
+                y: secondSeed / 233280,
                 size: index % 13 === 0 ? 2 : index % 4 === 0 ? 1.4 : 0.8,
                 layer: index % 3
             };
@@ -1625,21 +1637,20 @@
             requestAnimationFrame(updateFlight);
         }
 
-        function getCelestialBodyScreenPosition(body, cameraX, cameraY) {
+        function getCelestialBodyScreenPosition(body) {
+            const map = getMapTransform();
+            const position = worldToScreen(body.x, body.y);
             return {
-                x: canvasWidth * 0.5 + (body.x - cameraX) * CELESTIAL_WORLD_SCALE,
-                y: canvasHeight * 0.5 + (body.y - cameraY) * CELESTIAL_WORLD_SCALE
+                ...position,
+                radius: body.radius * PLANET_SIZE_SCALE / CELESTIAL_WORLD_SCALE * map.scale
             };
         }
 
         function getCelestialBodyAt(event) {
-            const camera = getCameraPosition();
-            const cameraX = rocket.universe.x || camera.x;
-            const cameraY = rocket.universe.y || camera.y;
             const { x, y } = getCanvasPosition(event);
             return celestialBodies.find(candidate => {
-                const position = getCelestialBodyScreenPosition(candidate, cameraX, cameraY);
-                return Math.hypot(x - position.x, y - position.y) <= candidate.radius;
+                const position = getCelestialBodyScreenPosition(candidate);
+                return Math.hypot(x - position.x, y - position.y) <= position.radius;
             });
         }
 
@@ -1657,7 +1668,7 @@
                 const deltaX = rocket.position.x - body.x;
                 const deltaY = rocket.position.y - body.y;
                 const distance = Math.hypot(deltaX, deltaY);
-                const surfaceDistance = (body.radius + 12) / CELESTIAL_WORLD_SCALE;
+                const surfaceDistance = (body.radius * PLANET_SIZE_SCALE + 12) / CELESTIAL_WORLD_SCALE;
                 if (distance > surfaceDistance) continue;
 
                 const normalX = distance ? deltaX / distance : 0;
@@ -1686,40 +1697,43 @@
             }
         }
 
-        function drawCelestialBodies(cameraX, cameraY) {
+        function drawCelestialBodies() {
+            const map = getMapTransform();
             celestialBodies.forEach(body => {
-                const { x: bodyX, y: bodyY } = getCelestialBodyScreenPosition(body, cameraX, cameraY);
-                if (bodyX < -140 || bodyX > canvasWidth + 140 || bodyY < -140 || bodyY > canvasHeight + 140) return;
+                const { x: bodyX, y: bodyY, radius } = getCelestialBodyScreenPosition(body);
+                if (bodyX < -radius * 2 || bodyX > canvasWidth + radius * 2 || bodyY < -radius * 2 || bodyY > canvasHeight + radius * 2) return;
 
                 body.moons.forEach(moon => {
                     const angle = universeTime * moon.speed + moon.phase;
-                    const moonX = bodyX + Math.cos(angle) * moon.radius * CELESTIAL_WORLD_SCALE;
-                    const moonY = bodyY + Math.sin(angle) * moon.radius * CELESTIAL_WORLD_SCALE;
+                    const orbitRadius = moon.radius * map.scale;
+                    const moonSize = moon.size / CELESTIAL_WORLD_SCALE * map.scale;
+                    const moonX = bodyX + Math.cos(angle) * orbitRadius;
+                    const moonY = bodyY + Math.sin(angle) * orbitRadius;
                     ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
                     ctx.lineWidth = 1;
                     ctx.beginPath();
-                    ctx.arc(bodyX, bodyY, moon.radius * CELESTIAL_WORLD_SCALE, 0, Math.PI * 2);
+                    ctx.arc(bodyX, bodyY, orbitRadius, 0, Math.PI * 2);
                     ctx.stroke();
                     ctx.fillStyle = moon.color;
                     ctx.beginPath();
-                    ctx.arc(moonX, moonY, moon.size, 0, Math.PI * 2);
+                    ctx.arc(moonX, moonY, moonSize, 0, Math.PI * 2);
                     ctx.fill();
                 });
 
-                const planetGlow = ctx.createRadialGradient(bodyX - body.radius * 0.35, bodyY - body.radius * 0.35, 2, bodyX, bodyY, body.radius * 1.2);
+                const planetGlow = ctx.createRadialGradient(bodyX - radius * 0.35, bodyY - radius * 0.35, 2, bodyX, bodyY, radius * 1.2);
                 planetGlow.addColorStop(0, body.highlight);
                 planetGlow.addColorStop(0.38, body.color);
                 planetGlow.addColorStop(1, 'rgba(2, 6, 23, 0.2)');
                 ctx.fillStyle = planetGlow;
                 ctx.beginPath();
-                ctx.arc(bodyX, bodyY, body.radius, 0, Math.PI * 2);
+                ctx.arc(bodyX, bodyY, radius, 0, Math.PI * 2);
                 ctx.fill();
 
                 if (body.rings) {
                     ctx.strokeStyle = 'rgba(253, 186, 116, 0.65)';
-                    ctx.lineWidth = 5;
+                    ctx.lineWidth = Math.max(2, 5 * map.scale / CELESTIAL_WORLD_SCALE);
                     ctx.beginPath();
-                    ctx.ellipse(bodyX, bodyY, body.radius * 1.8, body.radius * 0.42, -0.18, 0, Math.PI * 2);
+                    ctx.ellipse(bodyX, bodyY, radius * 1.8, radius * 0.42, -0.18, 0, Math.PI * 2);
                     ctx.stroke();
                 }
 
@@ -1728,7 +1742,7 @@
                     ctx.lineWidth = 2;
                     ctx.setLineDash([6, 5]);
                     ctx.beginPath();
-                    ctx.arc(bodyX, bodyY, body.radius + 9, 0, Math.PI * 2);
+                    ctx.arc(bodyX, bodyY, radius + 9, 0, Math.PI * 2);
                     ctx.stroke();
                     ctx.setLineDash([]);
                 }
@@ -1736,15 +1750,9 @@
         }
 
         function drawSpaceBackground() {
-            const { x: offsetX, y: offsetY } = rocket.spaceOffset;
-            const camera = getCameraPosition();
-            const cameraX = rocket.universe.x || camera.x;
-            const cameraY = rocket.universe.y || camera.y;
             ctx.fillStyle = '#020617';
             ctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
-            const nebulaCenterX = (canvasWidth * 0.52 - cameraX * 0.045 + canvasWidth * 2) % (canvasWidth * 4) - canvasWidth * 2;
-            const nebulaCenterY = (canvasHeight * 0.38 - cameraY * 0.032 + canvasHeight * 2) % (canvasHeight * 4) - canvasHeight * 2;
             const nebula = ctx.createLinearGradient(0, canvasHeight, canvasWidth, 0);
             nebula.addColorStop(0, 'rgba(14, 116, 144, 0.24)');
             nebula.addColorStop(0.42, 'rgba(30, 41, 59, 0.04)');
@@ -1752,45 +1760,18 @@
             nebula.addColorStop(1, 'rgba(190, 24, 93, 0.08)');
             ctx.fillStyle = nebula;
             ctx.beginPath();
-            ctx.ellipse(canvasWidth * 0.5 + nebulaCenterX * 0.5, canvasHeight * 0.5 + nebulaCenterY * 0.35, canvasWidth * 0.78, canvasHeight * 0.2, -0.28, 0, Math.PI * 2);
+            ctx.ellipse(canvasWidth * 0.52, canvasHeight * 0.38, canvasWidth * 0.78, canvasHeight * 0.2, -0.28, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.save();
-            ctx.globalCompositeOperation = 'screen';
-            const fieldWidth = canvasWidth * 4;
-            const fieldHeight = canvasHeight * 4;
             spaceStars.forEach(star => {
-                const parallax = [0.18, 0.42, 0.8][star.layer];
-                const x = ((star.x - cameraX * parallax + fieldWidth * 0.5) % fieldWidth + fieldWidth) % fieldWidth - fieldWidth * 0.5;
-                const y = ((star.y - cameraY * parallax + fieldHeight * 0.5) % fieldHeight + fieldHeight) % fieldHeight - fieldHeight * 0.5;
-                const px = canvasWidth * 0.5 + x;
-                const py = canvasHeight * 0.5 + y;
-                if (px < -40 || px > canvasWidth + 40 || py < -40 || py > canvasHeight + 40) return;
+                const px = star.x * canvasWidth;
+                const py = star.y * canvasHeight;
                 ctx.fillStyle = star.layer === 2 ? 'rgba(186, 230, 253, 0.9)' : 'rgba(226, 232, 240, 0.62)';
                 ctx.beginPath();
                 ctx.arc(px, py, star.size, 0, Math.PI * 2);
                 ctx.fill();
             });
-            drawCelestialBodies(cameraX, cameraY);
-
-            const speed = Math.hypot(rocket.velocity.x, rocket.velocity.y);
-            if (gameState === 'flying' && speed > 1.2) {
-                const streakCount = Math.min(26, Math.floor(speed * 5));
-                const streakDirectionX = -rocket.velocity.x / speed;
-                const streakDirectionY = -rocket.velocity.y / speed;
-                for (let index = 0; index < streakCount; index++) {
-                    const x = (index * 83 + wrap(offsetX * 2, canvasWidth)) % canvasWidth;
-                    const y = (index * 47 + wrap(offsetY * 2, canvasHeight)) % canvasHeight;
-                    const length = 8 + speed * 4;
-                    ctx.strokeStyle = `rgba(125, 211, 252, ${Math.min(0.55, speed / 10)})`;
-                    ctx.lineWidth = index % 3 === 0 ? 1.5 : 0.7;
-                    ctx.beginPath();
-                    ctx.moveTo(x, y);
-                    ctx.lineTo(x + streakDirectionX * length, y + streakDirectionY * length);
-                    ctx.stroke();
-                }
-            }
-            ctx.restore();
+            drawCelestialBodies();
         }
 
         let keys = {};
@@ -2013,8 +1994,6 @@
                 rocket.velocity = { x: 0, y: 0 };
                 rocket.rotation = 0;
                 rocket.angularVelocity = 0;
-                rocket.universe = { x: rocket.position.x, y: rocket.position.y };
-                rocket.spaceOffset = { x: 0, y: 0 };
                 rocket.hasMoved = false;
                 buildStatus.textContent = 'Flight active. Use W/S to thrust and reverse, A/D to rotate.';
                 lastFlightTime = 0;
@@ -2190,8 +2169,6 @@
             // Update position across a much larger flight world
             rocket.position.x += rocket.velocity.x * frameScale;
             rocket.position.y += rocket.velocity.y * frameScale;
-            rocket.universe.x = rocket.position.x;
-            rocket.universe.y = rocket.position.y;
 
             if (rocket.position.x < FLIGHT_MARGIN) {
                 rocket.position.x = FLIGHT_MARGIN;
@@ -2212,8 +2189,6 @@
 
             updateDebris();
 
-            rocket.spaceOffset.x -= rocket.velocity.x * 2.4;
-            rocket.spaceOffset.y -= rocket.velocity.y * 2.4;
             drawSpaceBackground();
 
             const screenPosition = worldToScreen(rocket.position.x, rocket.position.y);
@@ -2317,7 +2292,6 @@
             rocket.velocity = { x: 0, y: 0 };
             rocket.rotation = 0;
             rocket.angularVelocity = 0;
-            rocket.universe = { x: 0, y: 0 };
             rocket.mass = 0;
             rocket.thrust = 0;
             rocket.fuel = 0;
@@ -2330,7 +2304,6 @@
             rocket.stageCount = 1;
             rocket.flightParts = [];
             rocket.debris = [];
-            rocket.spaceOffset = { x: 0, y: 0 };
             rocket.hasMoved = false;
             lastFlightTime = 0;
             selectedCelestialBody = null;
