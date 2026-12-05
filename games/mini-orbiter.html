@@ -1663,12 +1663,25 @@
             return true;
         }
 
+        function getRocketVisualRadius() {
+            return rocket.flightParts.reduce((radius, part) => {
+                const partDef = PARTS[part.type] || {};
+                const partRadius = Math.hypot(partDef.width || 18, partDef.height || 18) * 0.5;
+                const offsetX = part.x - rocket.cog.x;
+                const offsetY = part.y - rocket.cog.y;
+                return Math.max(radius, Math.hypot(offsetX, offsetY) + partRadius);
+            }, 12);
+        }
+
         function resolveCelestialLanding() {
+            const map = getMapTransform();
+            const landingClearance = (getRocketVisualRadius() + 8) / map.scale;
             for (const body of celestialBodies) {
                 const deltaX = rocket.position.x - body.x;
                 const deltaY = rocket.position.y - body.y;
                 const distance = Math.hypot(deltaX, deltaY);
-                const surfaceDistance = (body.radius * PLANET_SIZE_SCALE + 12) / CELESTIAL_WORLD_SCALE;
+                const planetRadius = body.radius * PLANET_SIZE_SCALE / CELESTIAL_WORLD_SCALE;
+                const surfaceDistance = planetRadius + landingClearance;
                 if (distance > surfaceDistance) continue;
 
                 const normalX = distance ? deltaX / distance : 0;
@@ -1680,6 +1693,7 @@
                 if (speed <= LANDING_SPEED_LIMIT) {
                     rocket.velocity = { x: 0, y: 0 };
                     rocket.angularVelocity = 0;
+                    rocket.rotation = Math.atan2(normalX, -normalY);
                     rocket.hasMoved = false;
                     gameState = 'landed';
                     selectedCelestialBody = body;
